@@ -2,6 +2,7 @@
 #define BLOCKING_QUEUE_H
 
 #include <pthread.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -13,6 +14,7 @@ typedef struct QUEUE_NAME##_s { \
     int front; \
     int rear; \
     int count; \
+    bool closed; \
     pthread_mutex_t lock; \
     pthread_cond_t not_full; \
     pthread_cond_t not_empty; \
@@ -24,6 +26,7 @@ static inline int QUEUE_NAME##_init(QUEUE_NAME##_t *q, int capacity) { \
     q->front = 0; \
     q->rear = 0; \
     q->count = 0; \
+    q->closed = false; \
     q->data = (T *)malloc(sizeof(T) * capacity); \
     if (!q->data) return -1; \
     if (pthread_mutex_init(&q->lock, NULL) != 0) { \
@@ -53,8 +56,12 @@ static inline void QUEUE_NAME##_destroy(QUEUE_NAME##_t *q) { \
 \
 static inline void QUEUE_NAME##_put(QUEUE_NAME##_t *q, T value) { \
     pthread_mutex_lock(&q->lock); \
-    while (q->count == q->capacity) { \
+    while (!q->closed && q->count == q->capacity) { \
         pthread_cond_wait(&q->not_full, &q->lock); \
+    } \
+    if (q->closed) { \
+        pthread_mutex_unlock(&q->lock); \
+        return; \
     } \
     q->data[q->rear] = value; \
     q->rear = (q->rear + 1) % q->capacity; \
@@ -63,23 +70,41 @@ static inline void QUEUE_NAME##_put(QUEUE_NAME##_t *q, T value) { \
     pthread_mutex_unlock(&q->lock); \
 } \
 \
-static inline T QUEUE_NAME##_take(QUEUE_NAME##_t *q) { \
+static inline bool QUEUE_NAME##_wait_take(QUEUE_NAME##_t *q, T *value) { \
     pthread_mutex_lock(&q->lock); \
-    while (q->count == 0) { \
+    while (!q->closed && q->count == 0) { \
         pthread_cond_wait(&q->not_empty, &q->lock); \
     } \
-    T value = q->data[q->front]; \
+    if (q->closed) { \
+        pthread_mutex_unlock(&q->lock); \
+        return false; \
+    } \
+    *value = q->data[q->front]; \
     q->front = (q->front + 1) % q->capacity; \
     q->count--; \
     pthread_cond_signal(&q->not_full); \
     pthread_mutex_unlock(&q->lock); \
+    return true; \
+} \
+ \
+static inline T QUEUE_NAME##_take(QUEUE_NAME##_t *q) { \
+    T value = {0}; \
+    QUEUE_NAME##_wait_take(q, &value); \
     return value; \
+} \
+ \
+static inline void QUEUE_NAME##_close(QUEUE_NAME##_t *q) { \
+    pthread_mutex_lock(&q->lock); \
+    q->closed = true; \
+    pthread_cond_broadcast(&q->not_full); \
+    pthread_cond_broadcast(&q->not_empty); \
+    pthread_mutex_unlock(&q->lock); \
 } \
 \
 static inline int QUEUE_NAME##_try_put(QUEUE_NAME##_t *q, T value) { \
     int result = 0; \
     pthread_mutex_lock(&q->lock); \
-    if (q->count < q->capacity) { \
+    if (!q->closed && q->count < q->capacity) { \
         q->data[q->rear] = value; \
         q->rear = (q->rear + 1) % q->capacity; \
         q->count++; \
@@ -93,7 +118,7 @@ static inline int QUEUE_NAME##_try_put(QUEUE_NAME##_t *q, T value) { \
 static inline int QUEUE_NAME##_try_take(QUEUE_NAME##_t *q, T *value) { \
     int result = 0; \
     pthread_mutex_lock(&q->lock); \
-    if (q->count > 0) { \
+    if (!q->closed && q->count > 0) { \
         *value = q->data[q->front]; \
         q->front = (q->front + 1) % q->capacity; \
         q->count--; \

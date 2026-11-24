@@ -40,6 +40,7 @@
 #include "hw/riscv/dayan_v0.h"
 #include "hw/riscv/dayan-intf.h"
 #include "hw/riscv/dayan_fuse.h"
+#include "system/dayan-embedded/hooks.h"
 #include "hw/riscv/riscv_hart.h"
 #include "system/reset.h"
 #include "system/system.h"
@@ -649,11 +650,11 @@ static void dayan_v0_soc_realize(DeviceState *dev, Error **errp)
         void *uram;
 
         snprintf(shm_name, sizeof(shm_name), "/uram_shm_%u", core_idx);
-        uram = frontend_get_shm_ptr_sized(shm_name,
+        uram = dayan_embedded_start ? NULL : frontend_get_shm_ptr_sized(shm_name,
                                           memmap[DAYAN_V0_URAM].size);
         snprintf(region_name, sizeof(region_name), "dayan.v0.uram_%u",
                  core_idx);
-        if (!uram && dayan_file_shm_enabled()) {
+        if (!uram && !dayan_embedded_start && dayan_file_shm_enabled()) {
             error_setg(errp, "Unable to map shared URAM %s", shm_name);
             return;
         }
@@ -749,14 +750,30 @@ static void dayan_v0_machine_init(MachineState *machine)
                             TYPE_DAYAN_V0_SOC);
     qdev_realize(DEVICE(&s->soc), NULL, &error_fatal);
 
-    /* Shared DRAM */
-    dram = frontend_get_shm_ptr_sized("/dram_shm_0", machine->ram_size);
-    if (dram == NULL) {
-        error_report("Unable to find shared dram pointer");
-        exit(EXIT_FAILURE);
+    if (dayan_embedded_start) {
+        /* The external Runtime maps the same backing fd using SOC_MMAP. */
+        const char *dir = getenv("DAYAN_EMU_SHM_DIR");
+        g_autofree char *path =
+            g_build_filename(dir && *dir ? dir : g_get_tmp_dir(),
+                             "dram-XXXXXX", NULL);
+        int fd = g_mkstemp_full(path, O_RDWR | O_CLOEXEC, 0600);
+        if (fd < 0 || unlink(path) != 0 ||
+            ftruncate(fd, machine->ram_size + 4096) != 0) {
+            error_report("Cannot create embedded DRAM: %s", strerror(errno));
+            exit(EXIT_FAILURE);
+        }
+        memory_region_init_ram_from_fd(&s->dram, OBJECT(machine), "dayan.dram",
+                                       machine->ram_size, RAM_SHARED, fd,
+                                       4096, &error_fatal);
+    } else {
+        dram = frontend_get_shm_ptr_sized("/dram_shm_0", machine->ram_size);
+        if (dram == NULL) {
+            error_report("Unable to find shared dram pointer");
+            exit(EXIT_FAILURE);
+        }
+        memory_region_init_ram_ptr(&s->dram, OBJECT(machine), "dayan.dram",
+                                   machine->ram_size, dram);
     }
-    memory_region_init_ram_ptr(&s->dram, OBJECT(machine), "dayan.dram",
-                               machine->ram_size, dram);
     memory_region_add_subregion(system_memory,
                                 memmap[DAYAN_V0_DRAM].base, &s->dram);
 
@@ -769,6 +786,9 @@ static void dayan_v0_machine_init(MachineState *machine)
                              OBJECT(&s->dram), &error_fatal);
     qdev_prop_set_uint64(DEVICE(&s->soc.mmu), "dram-base",
                          memmap[DAYAN_V0_DRAM].base);
+    if (dayan_embedded_start) {
+        qdev_prop_set_bit(DEVICE(&s->soc.mmu), "forward-config", false);
+    }
     qdev_prop_set_uint64(DEVICE(&s->soc.mmu), "dram-size",
                          machine->ram_size);
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->soc.mmu), &error_fatal)) {

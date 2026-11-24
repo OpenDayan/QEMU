@@ -843,11 +843,9 @@ target_ulong helper_tx_all(CPURISCVState *env, target_ulong rs1,
             // need write
             uint8_t rdIdx = (inst >> 7) & 0x1f;
             dayan_commit_t cmt;
-            // cmt.rd = 0;
-            // while(cmt.rd == 0) {
-                // Filiter All Unneeded Commit.
-                cmt = DayanCommitQ_take(&dayanCommitQ[core_id]);
-            // }
+            if (!DayanCommitQ_wait_take(&dayanCommitQ[core_id], &cmt)) {
+                return rd;
+            }
             if(cmt.rd != rdIdx) {
                 printf("Core %d: Got miss matched Dayan commit, Expect: R%d, Got: R%ld!\n", core_id, rdIdx, cmt.rd);
             }

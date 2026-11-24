@@ -4404,6 +4404,15 @@ foreach target : target_dirs
       'sources': files('system/main_dl.c'),
       'dependencies': [sdl]
     }]
+    if target_name == 'riscv64' and get_option('dayan_embedded_libs').length() > 0
+      execs += [{
+        'name': 'dl-riscv64-embedded',
+        'win_subsystem': 'console',
+        'sources': files('system/main_dl.c', 'system/dayan-embedded/platform.c'),
+        'dependencies': [sdl],
+        'embedded_libs': get_option('dayan_embedded_libs'),
+      }]
+    endif
     if host_os == 'windows' and (sdl.found() or gtk.found())
       execs += [{
         'name': 'qemu-system-' + target_name + 'w',
@@ -4439,10 +4448,13 @@ foreach target : target_dirs
       myemu = executable(exe_name, exe['sources'],
                 install: false,
                 c_args: c_args,
+                include_directories: target_inc,
                 dependencies: arch_deps + exe['dependencies'],
                 objects: lib.extract_all_objects(recursive: true),
-                link_depends: [block_syms, qemu_syms],
-                link_args: link_args)
+                link_depends: [block_syms, qemu_syms] + exe.get('embedded_libs', []),
+                link_args: link_args + (exe.has_key('embedded_libs') ?
+                  ['-Wl,--start-group'] + exe['embedded_libs'] +
+                  ['-Wl,--end-group', '-lstdc++'] : []))
     else 
       emulator = executable(exe_name, exe['sources'],
                 install: true,

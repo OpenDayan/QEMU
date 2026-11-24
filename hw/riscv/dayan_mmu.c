@@ -35,6 +35,7 @@
 #include "migration/vmstate.h"
 #include "hw/riscv/dayan_mmu.h"
 #include "hw/riscv/dayan-intf.h"
+#include "system/dayan-embedded/hooks.h"
 #include "trace.h"
 
 /*
@@ -183,6 +184,9 @@ bool dayan_emu_resource_clear(uint32_t mask)
     if (!mask) {
         return true;
     }
+    if (dayan_tensor_clear_resources) {
+        return dayan_tensor_clear_resources(mask);
+    }
     dayan_mmu_fwd_ensure_started();
     qemu_mutex_lock(&fwd_lock);
     fd = qatomic_read(&fwd_fd);
@@ -209,11 +213,19 @@ static void dayan_mmu_fwd_send(DayanMmuState *s, uint16_t off,
     int fd;
     bool ok;
 
+    cls = flush_trigger ? DAYAN_MMU_FWD_FLUSH
+                        : dayan_mmu_core_classify_write(off);
+    if (dayan_tensor_mmu_write) {
+        if (cls == DAYAN_MMU_FWD_FLUSH) {
+            dayan_tensor_mmu_flush((val >> 1) & 1, (val >> 2) & 0xff);
+        } else if (cls == DAYAN_MMU_FWD_REG_WRITE) {
+            dayan_tensor_mmu_write(off, dayan_mmu_core_read_reg(&s->core, off));
+        }
+        return;
+    }
     if (!s->forward_config) {
         return;
     }
-    cls = flush_trigger ? DAYAN_MMU_FWD_FLUSH
-                        : dayan_mmu_core_classify_write(off);
     if (cls == DAYAN_MMU_FWD_NONE) {
         /* Status registers and undefined addresses have no Dayan-emu
          * counterpart; FLUSH_DONE/ERR stay QEMU-authoritative. */
@@ -279,6 +291,15 @@ static void dayan_mmu_fwd_resync(DayanMmuState *s)
     uint16_t off;
     int fd;
 
+    if (dayan_tensor_mmu_write) {
+        for (off = 0; off < DAYAN_MMU_APB_SIZE; off += 4) {
+            if (dayan_mmu_core_classify_write(off) == DAYAN_MMU_FWD_REG_WRITE) {
+                dayan_tensor_mmu_write(off, dayan_mmu_core_read_reg(&s->core, off));
+            }
+        }
+        dayan_tensor_mmu_flush(false, 0);
+        return;
+    }
     if (!fwd_thread_started) {
         return;
     }

@@ -37,6 +37,7 @@
 #include "system/system.h"
 #include "system/memory.h"
 #include "hw/riscv/dayan-intf.h"
+#include "system/dayan-embedded/hooks.h"
 
 #ifdef CONFIG_SDL
 /*
@@ -60,6 +61,9 @@ static void *qemu_default_main(void *opaque)
     replay_mutex_lock();
     bql_lock();
     status = qemu_main_loop();
+    if (dayan_embedded_finish) {
+        dayan_embedded_finish();
+    }
     qemu_cleanup(status);
     bql_unlock();
     replay_mutex_unlock();
@@ -94,7 +98,7 @@ const int dayanSimBackendEnable = 1;
 
 static int true_main(int argc, char **argv)
 {
-    bool use_fuse_loop = qemu_main == NULL;
+    bool use_fuse_loop = qemu_main == NULL && !dayan_embedded_start;
     int instReqFd, instRspFd, msgFd;
     dayan_inst_socket_pair_t instSockets;
     dayan_msg_socket_t msgSocket;
@@ -111,6 +115,17 @@ static int true_main(int argc, char **argv)
         DayanPackQ_init(&dayanPackQ[i], 32);
         DayanCommitQ_init(&dayanCommitQ[i], 32);
     }
+    if (dayan_embedded_start) {
+        if (!dayan_embedded_start()) {
+            dayan_embedded_finish();
+            return EXIT_FAILURE;
+        }
+        bql_unlock();
+        replay_mutex_unlock();
+        qemu_default_main(NULL);
+        g_assert_not_reached();
+    }
+
     frontend_init(&msgFd, &instReqFd, &instRspFd);
     instSockets.fdReq = instReqFd;
     instSockets.fdRsp = instRspFd;
