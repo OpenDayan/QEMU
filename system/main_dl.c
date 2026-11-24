@@ -94,7 +94,6 @@ const int dayanSimBackendEnable = 1;
 
 static int true_main(int argc, char **argv)
 {
-    ATTRIBUTE_UNUSED int ret = system("umount /tmp/virtual_npu");
     bool use_fuse_loop = qemu_main == NULL;
     int instReqFd, instRspFd, msgFd;
     dayan_inst_socket_pair_t instSockets;
