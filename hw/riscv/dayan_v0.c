@@ -37,6 +37,7 @@
 #include "hw/intc/riscv_aclint.h"
 #include "hw/qdev-properties.h"
 #include "hw/riscv/boot.h"
+#include "hw/riscv/dayan-memory.h"
 #include "hw/riscv/dayan_v0.h"
 #include "hw/riscv/dayan-intf.h"
 #include "hw/riscv/dayan_fuse.h"
@@ -57,7 +58,6 @@
 #define DAYAN_CLINT_IPI_APERTURE_SIZE DAYAN_CLINT_MTIMECMP_OFF
 #define DAYAN_CLINT_MTIMER_SIZE       0xc000
 #define DAYAN_CLINT_TIMEBASE_FREQ     1000000
-#define DAYAN_V0_URAM_STRIDE          0x200000
 
 static const MemMapEntry dayan_v0_memmap[] = {
     [DAYAN_V0_MAILBOX]           = {     0x1000,        0x1000 },
@@ -68,7 +68,7 @@ static const MemMapEntry dayan_v0_memmap[] = {
     [DAYAN_V0_ROM]               = {    0x10000,       0x10000 },
     [DAYAN_V0_CLINT]             = {    0x20000,       0x10000 },
     [DAYAN_V0_ATOMIC_CACHE]      = {   0x400000,      0x400000 },
-    [DAYAN_V0_URAM]              = {   0x800000,      0x180000 },
+    [DAYAN_V0_URAM]              = { DAYAN_V0_URAM_BASE, DAYAN_V0_URAM_SIZE },
     [DAYAN_V0_DRAM]              = { 0x80000000, 0x100000000UL },
 };
 
