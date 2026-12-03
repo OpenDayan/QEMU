@@ -41,6 +41,8 @@
 
 #pragma weak dayan_perf_idle
 
+#define DAYAN_PERF_RR_MAX_INSNS 1024
+
 /* Kick all RR vCPUs */
 void rr_kick_vcpu_thread(CPUState *unused)
 {
@@ -93,6 +95,13 @@ static void rr_kick_thread(void *opaque)
 
 static void rr_start_kick_timer(void)
 {
+    /*
+     * Dayan perf uses instruction budgets to rotate vCPUs. Keep the
+     * kick timer out of the sleep=off virtual clock warp deadlines.
+     */
+    if (dayan_perf_idle && icount_enabled()) {
+        return;
+    }
     if (!rr_kick_vcpu_timer && CPU_NEXT(first_cpu)) {
         rr_kick_vcpu_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
                                            rr_kick_thread, NULL);
@@ -258,6 +267,9 @@ static void *rr_cpu_thread_fn(void *arg)
             icount_handle_deadline();
 
             cpu_budget = icount_percpu_budget(cpu_count);
+            if (dayan_perf_idle && cpu_count > 1) {
+                cpu_budget = MIN(cpu_budget, DAYAN_PERF_RR_MAX_INSNS);
+            }
         }
 
         replay_mutex_unlock();
