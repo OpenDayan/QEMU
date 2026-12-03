@@ -27,7 +27,9 @@
 #include "qemu/lockable.h"
 #include "system/tcg.h"
 #include "system/replay.h"
+#include "system/runstate.h"
 #include "exec/icount.h"
+#include "hw/riscv/dayan-perf.h"
 #include "qemu/main-loop.h"
 #include "qemu/notify.h"
 #include "qemu/guest-random.h"
@@ -36,6 +38,8 @@
 #include "tcg-accel-ops.h"
 #include "tcg-accel-ops-rr.h"
 #include "tcg-accel-ops-icount.h"
+
+#pragma weak dayan_perf_idle
 
 /* Kick all RR vCPUs */
 void rr_kick_vcpu_thread(CPUState *unused)
@@ -110,6 +114,9 @@ static void rr_wait_io_event(void)
     CPUState *cpu;
 
     while (all_cpu_threads_idle()) {
+        if (dayan_perf_idle && icount_enabled() && runstate_is_running()) {
+            dayan_perf_idle(icount_get_raw());
+        }
         rr_stop_kick_timer();
         qemu_cond_wait_bql(first_cpu->halt_cond);
     }

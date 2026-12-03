@@ -5,6 +5,8 @@
 #include "qemu/timer.h"
 #include "hw/riscv/dayan-intf.h"
 #include "hw/riscv/dayan-embedded.h"
+#include "hw/riscv/dayan-perf.h"
+#include "exec/icount.h"
 #include "hw/riscv/dayan-server-bridge.h"
 #include "hw/riscv/dayan_v0.h"
 #include "system/address-spaces.h"
@@ -26,6 +28,34 @@ static bool server_started;
 static uint8_t *cluster_uram[DAYAN_MAX_CALC_CORES];
 static QEMUTimer *test_timer;
 static uint64_t console_pos;
+static MemoryRegion pcu_mmio;
+static bool pcu_registered;
+
+/* The embedded simulator only provides these hooks in its perf build. */
+#pragma weak dayan_perf_guest_cycle
+#pragma weak dayan_perf_pcu_read
+#pragma weak dayan_perf_pcu_write
+
+static MemTxResult pcu_read(void *opaque, hwaddr offset, uint64_t *value,
+                           unsigned size, MemTxAttrs attrs)
+{
+    return dayan_perf_pcu_read(offset, size, value) ? MEMTX_OK : MEMTX_ERROR;
+}
+
+static MemTxResult pcu_write(void *opaque, hwaddr offset, uint64_t value,
+                            unsigned size, MemTxAttrs attrs)
+{
+    return dayan_perf_pcu_write(offset, size, value, icount_get_raw())
+        ? MEMTX_OK : MEMTX_ERROR;
+}
+
+static const MemoryRegionOps pcu_ops = {
+    .read_with_attrs = pcu_read,
+    .write_with_attrs = pcu_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 1, .max_access_size = 8 },
+    .impl = { .min_access_size = 1, .max_access_size = 8 },
+};
 
 /* Dayan-base dayan_test.h mailbox and console offsets from 0x80000000. */
 #define TEST_MAILBOX_OFFSET 0x03ffffc0
@@ -120,6 +150,13 @@ bool dayan_embedded_start(void)
         fputs("Embedded mode requires dayan-v0 with up to four cores\n", stderr);
         return false;
     }
+    const bool perf_enabled = dayan_perf_guest_cycle &&
+        dayan_perf_pcu_read && dayan_perf_pcu_write;
+    if (perf_enabled && !icount_enabled()) {
+        fputs("Dayan perf build requires -accel tcg,thread=single "
+              "-icount shift=0,sleep=off\n", stderr);
+        return false;
+    }
     DayanV0State *state = DAYAN_V0_MACHINE(machine);
     core_count = machine->smp.cpus;
     for (unsigned i = 0; i < core_count; ++i) {
@@ -136,6 +173,14 @@ bool dayan_embedded_start(void)
     };
     if (!dayan_tensor_start(&memory, &callbacks)) {
         return false;
+    }
+    if (perf_enabled) {
+        memory_region_init_io(&pcu_mmio, OBJECT(machine), &pcu_ops, NULL,
+                              "dayan-pcu",
+                              core_count * DAYAN_PERF_PCU_CORE_STRIDE);
+        memory_region_add_subregion(get_system_memory(), DAYAN_PERF_PCU_BASE,
+                                    &pcu_mmio);
+        pcu_registered = true;
     }
     if (g_strcmp0(getenv("DAYAN_EMBEDDED_BAREMETAL"), "1") == 0) {
         if (memory.dram_size >= TEST_MAILBOX_OFFSET + 3 * sizeof(uint64_t)) {
@@ -170,6 +215,11 @@ void dayan_embedded_finish(void)
         DayanCommitQ_close(&dayanCommitQ[i]);
     }
     pause_all_vcpus();
+    if (pcu_registered) {
+        memory_region_del_subregion(get_system_memory(), &pcu_mmio);
+        pcu_registered = false;
+        dayan_perf_guest_cycle(icount_get_raw());
+    }
     dayan_tensor_stop();
     for (unsigned i = 0; i < core_count; ++i) {
         qemu_bh_delete(irqs[i].bh);

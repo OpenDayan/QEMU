@@ -18,6 +18,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "hw/riscv/dayan-perf.h"
 #include "qemu/log.h"
 #include "qemu/timer.h"
 #include "cpu.h"
@@ -32,6 +33,8 @@
 #include "tcg/insn-start-words.h"
 #include "internals.h"
 #include <stdbool.h>
+
+#pragma weak dayan_perf_guest_cycle
 
 /* CSR function table public API */
 void riscv_get_csr_ops(int csrno, riscv_csr_operations *ops)
@@ -1262,7 +1265,11 @@ static target_ulong riscv_pmu_ctr_get_fixed_counters_val(CPURISCVState *env,
 
     if (!cfg_val) {
         if (icount_enabled()) {
+            if (counter_idx == 0 && dayan_perf_guest_cycle) {
+                curr_val = dayan_perf_guest_cycle(icount_get_raw());
+            } else {
                 curr_val = inst ? icount_get_raw() : icount_get();
+            }
         } else {
             curr_val = cpu_get_host_ticks();
         }

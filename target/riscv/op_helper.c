@@ -20,6 +20,8 @@
 
 #include "qemu/osdep.h"
 #include "hw/riscv/dayan-intf.h"
+#include "hw/riscv/dayan-perf.h"
+#include "exec/icount.h"
 #include "hw/riscv/dayan_mmu.h"
 #include "cpu.h"
 #include "internals.h"
@@ -31,6 +33,9 @@
 #include "trace.h"
 
 #ifndef CONFIG_USER_ONLY
+#pragma weak dayan_perf_submit
+#pragma weak dayan_perf_before_read
+
 static inline MemOp mo_endian_env(CPURISCVState *env)
 {
     /*
@@ -836,7 +841,18 @@ target_ulong helper_tx_all(CPURISCVState *env, target_ulong rs1,
         dayan_pack_t dayan_inst;
         dayan_inst.inst = inst; dayan_inst.rd = rd;
         dayan_inst.rs2 = rs2;   dayan_inst.rs1 = rs1;
-        dayan_inst.timestamp = 0; // No Performance simulation.
+        dayan_inst.timestamp = 0;
+#ifndef CONFIG_USER_ONLY
+        if (dayan_perf_submit && icount_enabled()) {
+            uint64_t count = icount_get_raw();
+            dayan_inst.timestamp = dayan_perf_submit(core_id, count, inst,
+                                                     rd, rs1, rs2);
+            if (dayan_perf_before_read && (inst & 0xf8001000u) == 0x1000u) {
+                dayan_inst.timestamp =
+                    dayan_perf_before_read(core_id, inst, count);
+            }
+        }
+#endif
         DayanPackQ_put(&dayanPackQ[core_id], dayan_inst);
         // Check if TCSR Read Instruction
         if((inst & 0b11111000000000000001000000000000) == 0b00000000000000000001000000000000) {
@@ -887,7 +903,13 @@ void helper_tx64_all(CPURISCVState *env, target_ulong rs1,
         dayan_pack_t dayan_inst;
         dayan_inst.inst = inst; dayan_inst.rd = rd;
         dayan_inst.rs2 = rs2;   dayan_inst.rs1 = rs1;
-        dayan_inst.timestamp = 0; // No Performance simulation.
+        dayan_inst.timestamp = 0;
+#ifndef CONFIG_USER_ONLY
+        if (dayan_perf_submit && icount_enabled()) {
+            dayan_inst.timestamp =
+                dayan_perf_submit(core_id, icount_get_raw(), inst, rd, rs1, rs2);
+        }
+#endif
         DayanPackQ_put(&dayanPackQ[core_id], dayan_inst);
         // check if need write
         // if((inst & 0b111110000000) != 0) {

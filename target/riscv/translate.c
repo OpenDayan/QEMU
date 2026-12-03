@@ -17,6 +17,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "hw/riscv/dayan-perf.h"
 #include "qemu/log.h"
 #include "cpu.h"
 #include "tcg/tcg-op.h"
@@ -36,6 +37,8 @@
 #undef  HELPER_H
 
 #include "tcg/tcg-cpu.h"
+
+#pragma weak dayan_perf_submit
 
 /* global register indices */
 static TCGv cpu_gpr[32], cpu_gprh[32], cpu_pc, cpu_vl, cpu_vstart;
