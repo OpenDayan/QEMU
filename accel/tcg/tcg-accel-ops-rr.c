@@ -40,6 +40,7 @@
 #include "tcg-accel-ops-icount.h"
 
 #pragma weak dayan_perf_idle
+#pragma weak dayan_perf_instruction_budget
 
 #define DAYAN_PERF_RR_MAX_INSNS 1024
 
@@ -124,7 +125,12 @@ static void rr_wait_io_event(void)
 
     while (all_cpu_threads_idle()) {
         if (dayan_perf_idle && icount_enabled() && runstate_is_running()) {
+            bql_unlock();
             dayan_perf_idle(icount_get_raw());
+            bql_lock();
+            if (!all_cpu_threads_idle()) {
+                break;
+            }
         }
         rr_stop_kick_timer();
         qemu_cond_wait_bql(first_cpu->halt_cond);
@@ -299,7 +305,13 @@ static void *rr_cpu_thread_fn(void *arg)
 
                 bql_unlock();
                 if (icount_enabled()) {
-                    icount_prepare_for_run(cpu, cpu_budget);
+                    int64_t budget = cpu_budget;
+                    if (dayan_perf_instruction_budget) {
+                        int64_t planned_budget =
+                            dayan_perf_instruction_budget(icount_get_raw());
+                        budget = MIN(budget, planned_budget);
+                    }
+                    icount_prepare_for_run(cpu, budget);
                 }
                 r = tcg_cpu_exec(cpu);
                 if (icount_enabled()) {

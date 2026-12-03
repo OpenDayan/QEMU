@@ -35,6 +35,7 @@ static bool pcu_registered;
 #pragma weak dayan_perf_guest_cycle
 #pragma weak dayan_perf_pcu_read
 #pragma weak dayan_perf_pcu_write
+#pragma weak dayan_perf_cancel
 
 static MemTxResult pcu_read(void *opaque, hwaddr offset, uint64_t *value,
                            unsigned size, MemTxAttrs attrs)
@@ -209,6 +210,9 @@ void dayan_embedded_finish(void)
             main_loop_wait(false);
         }
         dayan_embedded_server_join();
+    }
+    if (dayan_perf_cancel) {
+        dayan_perf_cancel();
     }
     for (unsigned i = 0; i < core_count; ++i) {
         DayanPackQ_close(&dayanPackQ[i]);

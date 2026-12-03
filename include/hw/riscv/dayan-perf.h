@@ -16,6 +16,9 @@ extern "C" {
 uint64_t dayan_perf_submit(unsigned hart, uint64_t instruction_count,
                            uint64_t inst, uint64_t rd, uint64_t rs1, uint64_t rs2);
 uint64_t dayan_perf_guest_cycle(uint64_t instruction_count);
+/* Pace the next TCG slice against outstanding functional retirements. */
+uint64_t dayan_perf_instruction_budget(uint64_t instruction_count);
+void dayan_perf_cancel(void);
 uint64_t dayan_perf_before_read(unsigned hart, uint64_t inst,
                                 uint64_t instruction_count);
 void dayan_perf_idle(uint64_t instruction_count);
