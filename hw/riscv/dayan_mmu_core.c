@@ -203,7 +203,17 @@ static DayanMmuPteRead pte_read(const DayanMmuCore *c, uint64_t pa)
 /* FixMap and redirect                                                 */
 /* ------------------------------------------------------------------ */
 
-static bool fixmap_hit(uint64_t va, const DayanMmuCore *c)
+typedef struct DayanMmuConfigSnapshot {
+    uint64_t ptw_base;
+    uint64_t fixmap_base;
+    uint64_t fixmap_size_pages;
+    uint64_t redir[6];
+    bool n_fixmap_en;
+    bool redir_offset_enable;
+    uint8_t global_asid;
+} DayanMmuConfigSnapshot;
+
+static bool fixmap_hit(uint64_t va, const DayanMmuConfigSnapshot *c)
 {
     uint64_t effective_va, page;
 
@@ -217,13 +227,13 @@ static bool fixmap_hit(uint64_t va, const DayanMmuCore *c)
     return c->fixmap_size_pages == 0 || page < c->fixmap_size_pages;
 }
 
-static uint64_t fixmap_pa(uint64_t va, const DayanMmuCore *c)
+static uint64_t fixmap_pa(uint64_t va, const DayanMmuConfigSnapshot *c)
 {
     return mask_pa(c->fixmap_base + (va & DAYAN_MMU_VA_MASK));
 }
 
 static uint64_t redirect_pa(uint64_t va, DayanMmuFault fault,
-                            const DayanMmuCore *c)
+                            const DayanMmuConfigSnapshot *c)
 {
     uint64_t base = c->redir[5];   /* default_base */
 
@@ -463,7 +473,7 @@ struct walk_result {
 
 /* @cfg supplies the config image for this access (ptw_base, ASID);
  * the PDC arrays and PTW transport are always the live @c state. */
-static struct walk_result walk(DayanMmuCore *c, const DayanMmuCore *cfg,
+static struct walk_result walk(DayanMmuCore *c, const DayanMmuConfigSnapshot *cfg,
                                uint64_t va, uint64_t vpn)
 {
     struct walk_result result;
@@ -589,8 +599,8 @@ uint64_t dayan_mmu_core_translate_full(DayanMmuCore *c,
                                        DayanMmuPageSize *page_size_out,
                                        DayanMmuTranslateDetail *detail_out)
 {
-    DayanMmuCore snapshot;
-    DayanMmuCore *cfg = &snapshot;
+    DayanMmuConfigSnapshot snapshot;
+    DayanMmuConfigSnapshot *cfg = &snapshot;
     DayanMmuFault fault = DAYAN_MMU_FAULT_NONE;
     DayanMmuPageSize size = DAYAN_MMU_PAGE_4K;
     DayanMmuTranslateDetail detail;
@@ -639,19 +649,20 @@ uint64_t dayan_mmu_core_translate_full(DayanMmuCore *c,
     /* NULL cfg: snapshot the config image at entry (slave AR/AW
      * acceptance).  Non-NULL: the caller pinned the image at capture
      * time; mask into the local copy, never the caller's struct. */
-    if (cfg_in) {
-        snapshot = *cfg_in;
-    } else {
-        memcpy(&snapshot, c, sizeof(snapshot));
+    {
+        const DayanMmuCore *src_cfg = cfg_in ? cfg_in : c;
+        snapshot.ptw_base = mask_pa(src_cfg->ptw_base);
+        snapshot.fixmap_base = mask_pa(src_cfg->fixmap_base);
+        snapshot.fixmap_size_pages = mask_pa(src_cfg->fixmap_size_pages);
+        snapshot.n_fixmap_en = src_cfg->n_fixmap_en;
+        snapshot.global_asid = src_cfg->global_asid;
+        for (i = 0; i < 6; i++) {
+            snapshot.redir[i] = mask_pa(src_cfg->redir[i]);
+        }
+        snapshot.redir_offset_enable = src_cfg->redir_offset_enable;
     }
     if (port >= DAYAN_MMU_NUM_PORTS) {
         port = 0;
-    }
-    snapshot.ptw_base = mask_pa(snapshot.ptw_base);
-    snapshot.fixmap_base = mask_pa(snapshot.fixmap_base);
-    snapshot.fixmap_size_pages = mask_pa(snapshot.fixmap_size_pages);
-    for (i = 0; i < 6; i++) {
-        snapshot.redir[i] = mask_pa(snapshot.redir[i]);
     }
 
     c->stat_xlate++;
