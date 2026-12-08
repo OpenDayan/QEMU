@@ -870,8 +870,8 @@ target_ulong helper_tx_all(CPURISCVState *env, target_ulong rs1,
             if((inst & 0b11111111111111100000000000000000) == 0b00000000000000000000000000000000) {
                 static int trace_sb = -1;
                 if (trace_sb < 0) {
-                    const char *env = getenv("DAYAN_EMU_TRACE_SB");
-                    trace_sb = (env && env[0] && env[0] != '0') ? 1 : 0;
+                    const char *trace_env = getenv("DAYAN_EMU_TRACE_SB");
+                    trace_sb = (trace_env && trace_env[0] && trace_env[0] != '0') ? 1 : 0;
                 }
                 if (trace_sb) {
                     if(inst & 0b11110000000000000) printf("Core %d: Got SB BAR Instruction @%lu Cycle\n", core_id, cmt.timestamp);
